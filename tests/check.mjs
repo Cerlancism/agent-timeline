@@ -1,7 +1,7 @@
 // Run with node tests/check.mjs. Synthetic fixtures for each harness; no personal transcripts are read.
 import assert from 'node:assert/strict';
 import { parseLines, summarizeRecords, harnessNamed } from '../app/transcripts.mjs';
-import { scanDirectory, combineScans, listSessions, loadSession, loadFiles, sessionChanged, entryHandle, sameDirectory } from '../app/localfs.mjs';
+import { scanDirectory, combineScans, listSessions, loadSession, loadFiles, sessionChanged, droppedDirectory, entryHandle, sameDirectory } from '../app/localfs.mjs';
 import { SERVER_MARK, pageServedBy } from '../app/remote.mjs';
 
 const rootId = '11111111-1111-1111-1111-111111111111';
@@ -187,7 +187,15 @@ function entryDir(name, children, path = '/' + name) {
 }
 const droppedMain = entryFile(rootId + '.jsonl', jsonl([{ type: 'user', message: { content: 'Dropped prompt' } }]));
 const droppedProjects = entryDir('projects', [entryDir('a', [entryFile('x.txt', '')]), entryDir('b', []), entryDir('project', [droppedMain])]);
-const dropped = entryHandle(droppedProjects);
+// A modern directory handle is sufficient even without a corresponding legacy entry.
+const modern = { getAsFileSystemHandle: async () => home };
+assert.equal(await droppedDirectory(modern), home);
+assert.equal(await droppedDirectory({ ...modern, webkitGetAsEntry: () => null }), home);
+assert.equal(await droppedDirectory({ getAsFileSystemHandle: async () => rootFile }), null);
+const legacy = { webkitGetAsEntry: () => droppedProjects };
+assert.equal(await droppedDirectory({ ...modern, ...legacy }), home);
+assert.equal((await droppedDirectory(legacy)).transient, true);
+const dropped = await droppedDirectory({ ...legacy, async getAsFileSystemHandle() { throw new Error('refused'); } });
 assert.equal(dropped.transient, true);
 const droppedScan = await scanDirectory(dropped);
 assert.equal(droppedScan.sessions.length, 1); // read past the first batch of entries

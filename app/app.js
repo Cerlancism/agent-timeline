@@ -3,7 +3,7 @@
 
 import { harnessNamed, summarizeRecords, HARNESSES } from './transcripts.mjs';
 import {
-  supportsMount, supportsDroppedDirectories, mountDirectory, rememberDirectory, sameDirectory, entryHandle, dropRefused, noteDropRefused, rememberedDirectories, suggestedPath, removeDirectory, permissionState, requestPermission,
+  supportsMount, supportsDroppedDirectories, mountDirectory, rememberDirectory, sameDirectory, droppedDirectory, rememberedDirectories, suggestedPath, removeDirectory, permissionState, requestPermission,
   scanDirectory, combineScans, listSessions, loadSession, sessionChanged, loadFiles,
 } from './localfs.mjs';
 import { languageForPath, guessLanguage, renderCode } from './highlight.js';
@@ -2622,24 +2622,9 @@ function wire() {
     $('drop-hint').hidden = true;
     $('directory-drop').classList.remove('over');
     const files = [...e.dataTransfer.files];
-    // Entries and handles must be taken during the event; the data transfer is emptied once it returns.
+    // Start every request during the event, before the browser clears the data transfer.
     const items = [...e.dataTransfer.items].filter((i) => i.kind === 'file');
-    const entries = items.map((i) => (i.webkitGetAsEntry ? i.webkitGetAsEntry() : null));
-    // A storable handle where the browser grants one; otherwise the legacy entry, which Chromium's
-    // blocklist of hidden home directories does not cover, for this visit only. A name refused before
-    // goes straight to the entry, sparing the browser's refusal dialog.
-    const asks = items.map((item, i) => item.getAsFileSystemHandle && !(entries[i]?.isDirectory && dropRefused(entries[i].name)));
-    const pending = items.map((item, i) => (asks[i] ? item.getAsFileSystemHandle().catch(() => null) : null));
-    const directories = [];
-    for (const [i, entry] of entries.entries()) {
-      if (!entry || !entry.isDirectory) continue;
-      const handle = await pending[i];
-      if (handle && handle.kind === 'directory') directories.push(handle);
-      else {
-        if (asks[i]) noteDropRefused(entry.name);
-        directories.push(entryHandle(entry));
-      }
-    }
+    const directories = (await Promise.all(items.map(droppedDirectory))).filter(Boolean);
     if (directories.length) addDroppedDirectories(directories);
     else if (files.length) openFileList(files);
   });

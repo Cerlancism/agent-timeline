@@ -60,6 +60,18 @@ export function noteDropRefused(name) {
   }
 }
 
+/** Prefer a storable directory handle, falling back to a legacy entry for this visit only. */
+export async function droppedDirectory(item) {
+  const entry = item.webkitGetAsEntry?.();
+  // Skip the browser's refusal dialog only when we have a directory entry to use instead.
+  if (item.getAsFileSystemHandle && !(entry?.isDirectory && dropRefused(entry.name))) {
+    const handle = await item.getAsFileSystemHandle().catch(() => null);
+    if (handle?.kind === 'directory') return handle;
+    if (entry?.isDirectory) noteDropRefused(entry.name);
+  }
+  return entry?.isDirectory ? entryHandle(entry) : null;
+}
+
 function openDb() {
   return new Promise((resolve, reject) => {
     const req = indexedDB.open(DB_NAME, 1);
