@@ -100,6 +100,9 @@ label { color: var(--text-dim); }
 .directory-path { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 10px 0; border-bottom: 1px solid var(--line); }
 .directory-path > span { flex-basis: 80px; }
 .directory-path code { flex: 1 1 220px; overflow-wrap: anywhere; }
+.directory-drop { margin-top: 12px; padding: 4px 12px; border: 1px dashed var(--line-strong); border-radius: var(--radius); }
+.directory-drop p { margin: 8px 0; }
+.directory-drop.over { border-color: var(--accent); background: var(--bg-raised); }
 .directory-dialog-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px; }
 .msg { width: 100%; margin: 0; padding: 8px 12px; border: 1px solid var(--line-strong); border-radius: var(--radius); background: var(--bg-raised); }
 .msg.error { border-color: #5a1f26; color: #ff8a94; }

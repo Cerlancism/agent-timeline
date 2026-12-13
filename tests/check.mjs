@@ -1,7 +1,7 @@
 // Run with node tests/check.mjs. Synthetic fixtures for each harness; no personal transcripts are read.
 import assert from 'node:assert/strict';
 import { parseLines, summarizeRecords, harnessNamed } from '../app/transcripts.mjs';
-import { scanDirectory, combineScans, listSessions, loadSession, loadFiles, sessionChanged } from '../app/localfs.mjs';
+import { scanDirectory, combineScans, listSessions, loadSession, loadFiles, sessionChanged, entryHandle, sameDirectory } from '../app/localfs.mjs';
 import { SERVER_MARK, pageServedBy } from '../app/remote.mjs';
 
 const rootId = '11111111-1111-1111-1111-111111111111';
@@ -169,6 +169,36 @@ const secondClaude = await scanDirectory(dir('project', [file('55555555-5555-555
 const mixed = combineScans([scan, secondClaude]);
 assert.deepEqual(new Set((await listSessions(mixed)).items.map((s) => s.harness)), new Set(['Codex', 'Claude']));
 assert.equal((await loadSession(mixed, '55555555-5555-5555-5555-555555555555')).harness, 'Claude');
+// ---- Dropped directory entries ----------------------------------------------
+
+// Legacy File and Directory Entries stand-ins: callbacks, and readers that hand out small batches.
+const fsName = 'isolated-1';
+function entryFile(name, text) {
+  const e = { name, isFile: true, isDirectory: false, text, mtime: 1, filesystem: { name: fsName },
+    file(ok) { ok({ name, size: e.text.length, lastModified: e.mtime, text: async () => e.text, slice: (a, b) => ({ text: async () => e.text.slice(a, b) }) }); } };
+  return e;
+}
+function entryDir(name, children, path = '/' + name) {
+  const e = { name, isFile: false, isDirectory: true, fullPath: path, children, filesystem: { name: fsName },
+    createReader() { let at = 0; return { readEntries(ok) { ok(e.children.slice(at, at += 2)); } }; },
+    getDirectory(n, _, ok, fail) { const c = e.children.find((x) => x.name === n && x.isDirectory); c ? ok(c) : fail(new Error('missing')); },
+    getFile(n, _, ok, fail) { const c = e.children.find((x) => x.name === n && x.isFile); c ? ok(c) : fail(new Error('missing')); } };
+  return e;
+}
+const droppedMain = entryFile(rootId + '.jsonl', jsonl([{ type: 'user', message: { content: 'Dropped prompt' } }]));
+const droppedProjects = entryDir('projects', [entryDir('a', [entryFile('x.txt', '')]), entryDir('b', []), entryDir('project', [droppedMain])]);
+const dropped = entryHandle(droppedProjects);
+assert.equal(dropped.transient, true);
+const droppedScan = await scanDirectory(dropped);
+assert.equal(droppedScan.sessions.length, 1); // read past the first batch of entries
+const droppedLoaded = await loadSession(droppedScan, rootId);
+assert.equal(droppedLoaded.records[0].message.content[0].text, 'Dropped prompt');
+assert.equal(await sessionChanged(droppedScan, droppedLoaded), false);
+droppedMain.text += '\n' + JSON.stringify({ type: 'user', message: { content: 'more' } });
+assert.equal(await sessionChanged(droppedScan, droppedLoaded), true); // each read takes a fresh snapshot
+assert.equal(await sameDirectory(dropped, entryHandle(droppedProjects)), true);
+assert.equal(await sameDirectory(dropped, { isSameEntry() { throw new Error('a stored handle must not compare with an entry'); } }), false);
+
 // ---- Server-mode detection ---------------------------------------------------
 
 const navigation = (serverTiming) => ({ getEntriesByType: () => [{ serverTiming }] });
@@ -178,4 +208,4 @@ assert.equal(pageServedBy(navigation(undefined)), null); // not exposed: an inse
 assert.equal(pageServedBy({ getEntriesByType: () => [] }), null);
 assert.equal(pageServedBy(undefined), null);
 
-console.log('Claude and Codex parsing, classification, tool roles, summaries, discovery, nested loading, snapshots, live checks, combined sources, and server-mode detection passed.');
+console.log('Claude and Codex parsing, classification, tool roles, summaries, discovery, nested loading, snapshots, live checks, combined sources, dropped directory entries, and server-mode detection passed.');

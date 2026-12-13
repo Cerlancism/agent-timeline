@@ -3,7 +3,7 @@
 
 import { harnessNamed, summarizeRecords, HARNESSES } from './transcripts.mjs';
 import {
-  supportsMount, mountDirectory, rememberedDirectories, suggestedPath, removeDirectory, permissionState, requestPermission,
+  supportsMount, supportsDroppedDirectories, mountDirectory, rememberDirectory, sameDirectory, entryHandle, dropRefused, noteDropRefused, rememberedDirectories, suggestedPath, removeDirectory, permissionState, requestPermission,
   scanDirectory, combineScans, listSessions, loadSession, sessionChanged, loadFiles,
 } from './localfs.mjs';
 import { languageForPath, guessLanguage, renderCode } from './highlight.js';
@@ -2027,7 +2027,10 @@ function setSourceLabel() {
   for (const directory of state.directories) {
     const item = el('li', 'directory-source');
     const label = [directory.scan?.harness, directory.handle.name].filter(Boolean).join(' · ');
-    item.append(el('span', 'directory-source-name', label + (directory.scan ? ` (${directory.scan.sessions.length} sessions)` : ' · needs reconnecting')));
+    const status = directory.scan ? ` (${directory.scan.sessions.length} sessions${directory.handle.transient ? ', this visit only' : ''})` : ' · needs reconnecting';
+    const name = el('span', 'directory-source-name', label + status);
+    if (directory.handle.transient) name.title = 'The browser would not let this dropped directory be remembered; drop it again after reloading';
+    item.append(name);
     if (!directory.scan) {
       const reconnect = el('button', 'small', 'Reconnect');
       reconnect.type = 'button';
@@ -2295,7 +2298,7 @@ async function loadListPage(token, reset) {
 async function connect(handle, { ask = false, refresh = true } = {}) {
   let directory = state.directories.find((f) => f.handle === handle);
   if (!directory) {
-    for (const f of state.directories) if (await f.handle.isSameEntry(handle)) { directory = f; break; }
+    for (const f of state.directories) if (await sameDirectory(f.handle, handle)) { directory = f; break; }
   }
   if (!directory) { directory = { handle, scan: null }; state.directories.push(directory); }
   let perm = await permissionState(handle);
@@ -2341,6 +2344,23 @@ async function doMount() {
   } finally { button.disabled = false; }
 }
 
+/** Add dropped directories as sources, as Add directory would, skipping any that cannot be read. */
+async function addDroppedDirectories(handles) {
+  if (state.source && state.source.kind === 'server') {
+    showMsg('This page reads the directories given to the server; drop transcript files to open a snapshot instead.', true);
+    return;
+  }
+  if ($('directory-dialog').open) $('directory-dialog').close();
+  if (!state.landing) await backToSessions();
+  for (const h of handles) {
+    try {
+      await connect(await rememberDirectory(h), { ask: true });
+    } catch (e) {
+      showMsg(`Could not add "${h.name}": ` + (e.message || e), true);
+    }
+  }
+}
+
 async function backToSessions({ push = true, announce = false } = {}) {
   stopLive();
   setPlaying(false);
@@ -2365,6 +2385,7 @@ function wire() {
   $('mount-btn').addEventListener('click', () => {
     for (const code of document.querySelectorAll('[data-suggested-path]')) code.textContent = suggestedPath(code.dataset.suggestedPath);
     $('directory-dialog-msg').hidden = true;
+    $('directory-drop').hidden = !supportsDroppedDirectories;
     $('directory-dialog').showModal();
   });
   $('choose-directory-btn').addEventListener('click', doMount);
@@ -2584,20 +2605,43 @@ function wire() {
   document.addEventListener('dragenter', (e) => {
     if (!e.dataTransfer || ![...e.dataTransfer.types].includes('Files')) return;
     dragDepth++;
-    $('drop-hint').hidden = false;
+    if ($('directory-dialog').open) $('directory-drop').classList.add('over');
+    else $('drop-hint').hidden = false;
   });
   document.addEventListener('dragleave', () => {
     if (--dragDepth <= 0) {
       dragDepth = 0;
       $('drop-hint').hidden = true;
+      $('directory-drop').classList.remove('over');
     }
   });
   document.addEventListener('dragover', (e) => e.preventDefault());
-  document.addEventListener('drop', (e) => {
+  document.addEventListener('drop', async (e) => {
     e.preventDefault();
     dragDepth = 0;
     $('drop-hint').hidden = true;
-    if (e.dataTransfer.files.length) openFileList(e.dataTransfer.files);
+    $('directory-drop').classList.remove('over');
+    const files = [...e.dataTransfer.files];
+    // Entries and handles must be taken during the event; the data transfer is emptied once it returns.
+    const items = [...e.dataTransfer.items].filter((i) => i.kind === 'file');
+    const entries = items.map((i) => (i.webkitGetAsEntry ? i.webkitGetAsEntry() : null));
+    // A storable handle where the browser grants one; otherwise the legacy entry, which Chromium's
+    // blocklist of hidden home directories does not cover, for this visit only. A name refused before
+    // goes straight to the entry, sparing the browser's refusal dialog.
+    const asks = items.map((item, i) => item.getAsFileSystemHandle && !(entries[i]?.isDirectory && dropRefused(entries[i].name)));
+    const pending = items.map((item, i) => (asks[i] ? item.getAsFileSystemHandle().catch(() => null) : null));
+    const directories = [];
+    for (const [i, entry] of entries.entries()) {
+      if (!entry || !entry.isDirectory) continue;
+      const handle = await pending[i];
+      if (handle && handle.kind === 'directory') directories.push(handle);
+      else {
+        if (asks[i]) noteDropRefused(entry.name);
+        directories.push(entryHandle(entry));
+      }
+    }
+    if (directories.length) addDroppedDirectories(directories);
+    else if (files.length) openFileList(files);
   });
 }
 

@@ -17,9 +17,11 @@
 //                            to this harness
 
 import { summarizeRecords, sniffCwd, matchesFilter, parseLines } from './transcripts.mjs';
-import { fileInfo } from './handles.mjs';
+import { fileInfo, entryHandle } from './handles.mjs';
 import * as claudeDirectories from './claude-fs.mjs';
 import * as codexDirectories from './codex-fs.mjs';
+
+export { entryHandle };
 
 /** Harness directory layouts in discovery order. Claude, the original layout, is the fallback. */
 const DIRECTORIES = [codexDirectories, claudeDirectories];
@@ -30,6 +32,33 @@ const STORE = 'handles';
 const KEY = 'transcripts';
 
 export const supportsMount = typeof window !== 'undefined' && 'showDirectoryPicker' in window;
+/** Whether a dropped directory can be read: as a storable handle like the picker's, or as a legacy entry for this visit. */
+export const supportsDroppedDirectories = typeof DataTransferItem !== 'undefined'
+  && ('getAsFileSystemHandle' in DataTransferItem.prototype || 'webkitGetAsEntry' in DataTransferItem.prototype);
+
+// Names of dropped directories whose storable handle the browser refused. Asking again shows the
+// browser's refusal dialog before the entry fallback takes over, so later drops of a directory with
+// the same name skip the request. A name is all the page learns about a dropped directory's location.
+const REFUSED_KEY = 'agent-timeline-refused-drops';
+
+/** Whether a storable handle was refused before for a dropped directory with this name. */
+export function dropRefused(name) {
+  try {
+    return JSON.parse(localStorage.getItem(REFUSED_KEY) || '[]').includes(name);
+  } catch {
+    return false;
+  }
+}
+
+/** Remember that the browser refused a storable handle for a dropped directory with this name. */
+export function noteDropRefused(name) {
+  try {
+    const names = JSON.parse(localStorage.getItem(REFUSED_KEY) || '[]');
+    if (!names.includes(name)) localStorage.setItem(REFUSED_KEY, JSON.stringify([...names, name]));
+  } catch {
+    /* storage unavailable: the next drop asks again */
+  }
+}
 
 function openDb() {
   return new Promise((resolve, reject) => {
@@ -84,10 +113,25 @@ export async function mountDirectory(startIn = null) {
   // The id predates other harnesses and is kept so browsers still remember that directory.
   const opts = { mode: 'read', id: 'claude-transcripts' };
   if (startIn) opts.startIn = startIn;
-  const handle = await window.showDirectoryPicker(opts);
+  return rememberDirectory(await window.showDirectoryPicker(opts));
+}
+
+/** Whether two handles name the same directory; a dropped entry wrapper only matches another wrapper. */
+export async function sameDirectory(a, b) {
+  if (a === b) return true;
+  if (a.transient || b.transient) return !!(a.transient && b.transient) && a.isSameEntry(b);
+  return a.isSameEntry(b);
+}
+
+/**
+ * Remember a directory handle from the picker or a drop, unless the same directory is already
+ * remembered. A dropped entry wrapper cannot be stored and lasts for this visit only.
+ */
+export async function rememberDirectory(handle) {
+  if (handle.transient) return handle;
   const handles = await rememberedDirectories();
   let exists = false;
-  for (const h of handles) if (await h.isSameEntry(handle)) exists = true;
+  for (const h of handles) if (await sameDirectory(h, handle)) exists = true;
   if (!exists) await dbSet([...handles, handle]);
   return handle;
 }
@@ -103,6 +147,7 @@ export async function rememberedDirectories() {
 }
 
 export async function removeDirectory(handle) {
+  if (handle.transient) return;
   const keep = [];
   for (const h of await rememberedDirectories()) if (!(await h.isSameEntry(handle))) keep.push(h);
   await dbSet(keep.length ? keep : null);

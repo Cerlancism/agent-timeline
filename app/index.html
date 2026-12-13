@@ -67,6 +67,10 @@
     <div class="directory-path"><span>Claude Code</span><code data-suggested-path="Claude"></code><button type="button" data-copy-path="Claude" aria-label="Copy Claude directory path">Copy</button></div>
     <div class="directory-path"><span>Codex</span><code data-suggested-path="Codex"></code><button type="button" data-copy-path="Codex" aria-label="Copy Codex directory path">Copy</button></div>
     <p class="muted">For Codex, choose <code>.codex</code> to include active and archived sessions, or your custom <code>CODEX_HOME</code> directory. You can also select <code>sessions</code>, <code>archived_sessions</code>, or a dated subdirectory.</p>
+    <div id="directory-drop" class="directory-drop" hidden>
+      <p><strong>Or drop a directory here.</strong></p>
+      <p class="muted">Drag it from your file manager. Use this when the picker refuses a directory as containing system files, as recent Chrome and Edge do for <code>.claude</code> and <code>.codex</code>. The browser may show that message once more; after you dismiss it, the directory is read until you reload the page, then drop it again.</p>
+    </div>
     <p class="muted">Directories are read only. Removing a directory from this viewer leaves its files untouched.</p>
     <p id="directory-dialog-msg" class="msg" role="status" hidden></p>
     <div class="directory-dialog-actions"><button id="directory-dialog-cancel" type="button">Cancel</button><button id="choose-directory-btn" type="button">Choose directory…</button></div>
