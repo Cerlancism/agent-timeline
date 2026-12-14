@@ -41,7 +41,7 @@ Run the viewer yourself to keep it entirely offline, or use server mode when the
 
 Chrome or Edge. Serve the repository with any static server, open `http://127.0.0.1:8765/app/`, and add directories as on the web interface.
 
-```
+```sh
 npx serve -l tcp://127.0.0.1:8765
 ```
 
@@ -49,10 +49,19 @@ npx serve -l tcp://127.0.0.1:8765
 
 Any browser, including for remote or WSL transcripts. A small dependency-free Node server serves the page and reads the directory for it, so no directory mounting is needed.
 
+Read `~/.claude/projects` and `~/.codex`, whichever exist, on `http://127.0.0.1:8765/app/`:
+
+```sh
+node server.mjs
 ```
-node server.mjs # ~/.claude/projects and ~/.codex, whichever exist, on http://127.0.0.1:8765/app/
+
+Read chosen directories on another port:
+
+```sh
 node server.mjs --root /path/to/projects --root /path/to/.codex --port 8766
 ```
+
+On Linux, macOS, and WSL the script is executable through its shebang, so `./server.mjs` with the same options works too.
 
 Run it where the transcripts are and open the printed URL. For transcripts inside a WSL distribution, start the server in that distribution and open the same localhost URL from the Windows browser. The server exposes the transcripts under its root without authentication, so leave it on the loopback address unless you trust the network. Use `--host` to bind elsewhere, which prints a warning.
 
