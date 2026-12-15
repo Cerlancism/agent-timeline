@@ -1651,11 +1651,7 @@ function seek(i, { select = false, manual = false, animate = false, edge = false
   // Moving back by hand leaves the live edge; reaching the last visible event returns to it.
   const atEnd = nextVisible(i, 1) < 0;
   if (atEnd) state.liveBehind = false;
-  else if (manual) {
-    state.liveBehind = true;
-    // Live playback of incoming events would carry the selection away from where the reader looked back.
-    if (state.live && state.playing) setPlaying(false);
-  }
+  else if (manual) state.liveBehind = true;
   setLiveBehind();
   if (select || manual) {
     state.selected = i;
@@ -1723,7 +1719,7 @@ function togglePlay() {
     // playing from the end starts again from the beginning
     seek(-1, {});
     const first = nextVisible(-1, 1);
-    if (first >= 0) seek(first, { animate: true });
+    if (first >= 0) seek(first, { animate: true, manual: true });
   }
   setPlaying(true);
 }
@@ -1767,8 +1763,7 @@ function installModel(loadedList, { keepState = false } = {}) {
   const prevReachKey = keepState && state.reach >= 0 ? eventKey(state.model.events[state.reach]) : null;
   const prevReach = state.reach;
   const prevPos = state.pos;
-  const prevN = state.model ? state.model.events.length : 0;
-  const wasAtEnd = keepState && state.model && (state.playing || nextVisible(state.pos, 1) < 0);
+  const atLiveEdge = keepState && state.model && !state.liveBehind && !state.playing && nextVisible(state.pos, 1) < 0;
   const prevScroll = keepState ? $('feed').scrollTop : 0;
   const prevBehind = state.liveBehind;
   const model = buildModel(loadedList);
@@ -1803,10 +1798,19 @@ function installModel(loadedList, { keepState = false } = {}) {
   state.reach = -1;
   state.selected = -1;
   let target;
+  let snapped = false;
   if (!keepState) target = N ? 0 : -1;
   else {
     const k = findKey(model, prevKey);
     target = k >= 0 ? k : Math.min(prevPos, N - 1);
+    if (atLiveEdge) {
+      // At the live edge, snap directly to the latest visible event rather than stepping through playback pacing.
+      const last = nextVisible(N, -1);
+      if (last > target) {
+        target = last;
+        snapped = true;
+      }
+    }
     const r = findKey(model, prevReachKey);
     const reach = Math.max(target, r >= 0 ? r : Math.min(prevReach, N - 1));
     // Re-show everything up to the previous reach, then step back to the kept place.
@@ -1814,20 +1818,17 @@ function installModel(loadedList, { keepState = false } = {}) {
       seek(reach, {});
     }
   }
-  seek(target, { select: !keepState });
+  seek(target, { select: !keepState || snapped, animate: snapped });
   updateTopStats();
   if (keepState) {
     // The interim seek to the old reach must not count as returning to the live edge.
     if (prevBehind && nextVisible(state.pos, 1) >= 0) state.liveBehind = true;
     setLiveBehind();
-    $('feed').scrollTop = prevScroll;
-    // A reload can make the current card taller (a tool result arrives), so following re-reveals it.
+    keepFeedPlace(prevScroll);
+    // A reload can make the current card taller (a tool result arrives) or snap to new events, so following re-reveals it.
     scrollToCurrent();
   }
-  if (keepState && wasAtEnd && N > prevN) {
-    // new events play automatically and playback stops at the new end
-    if (!state.playing) setPlaying(true);
-  } else if (keepState && state.playing) schedule();
+  if (keepState && state.playing) schedule();
   drawTimeline();
 }
 
@@ -1935,6 +1936,7 @@ function setSnapArmed(on) {
 
 /** Return a live session to its latest event and resume following the conversation. */
 function snapToLive() {
+  setPlaying(false);
   const last = nextVisible(state.model.events.length, -1);
   setFollow(true);
   if (last >= 0) seek(last, { select: true, manual: true });
@@ -1943,6 +1945,7 @@ function snapToLive() {
 
 function startLive() {
   if (state.live || !state.sessions || state.sessions.some((s) => s.fromFiles)) return;
+  setPlaying(false);
   state.live = true;
   setLiveButton();
   // jump to the latest event
